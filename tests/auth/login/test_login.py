@@ -1,8 +1,9 @@
 import asyncio
 import pytest
 from sqlalchemy import delete, func, select,update
-from src.database.models.models import Session,Session_Token_Jtis,Token_Blacklist
+from src.database.models.models import Session,Session_Token_Jtis,Token_Blacklist,User
 from sqlalchemy.ext.asyncio import async_sessionmaker,AsyncSession
+from src.auth import service as auth_service
 
 pytestmark = pytest.mark.anyio
 
@@ -395,7 +396,70 @@ async def test_concurrent_login_with_different_users(
         assert second_user_revoke_session_count == 0
 
   
-    
+async def test_login_rejects_account_deactivated_concurrently(
+ test_session_factory: async_sessionmaker[AsyncSession],
+ login_user_data,
+ client,
+ monkeypatch,
+):
+    user_id = await login_user_data()
+
+    login_at_lock = asyncio.Event()
+    continue_login = asyncio.Event()
+    original_lock_user_for_update = auth_service.lock_user_for_update
+
+    async def pause_before_user_lock(session, locked_user_id):
+        # Mevcut akışta bu noktaya gelinmesi, aktiflik kontrolünün geçildiğini gösterir.
+        login_at_lock.set()
+        await continue_login.wait()
+        return await original_lock_user_for_update(session, locked_user_id)
+
+    monkeypatch.setattr(
+        auth_service,
+        "lock_user_for_update",
+        pause_before_user_lock,
+    )
+
+    form_data = {
+        "email": "login-test@example.com",
+        "password": "P@ssw0rd!",
+    }
+
+    async def login_request():
+        return await client.post("/api/auth/login", json=form_data)
+
+    login_task = asyncio.create_task(login_request())
+
+    try:
+        # Login aktiflik kontrolünü geçip yazma aşamasındaki kilide ulaşana kadar bekle.
+        await login_at_lock.wait()
+
+        # Admin işlemini ayrı DB session'ıyla taklit et ve hesabı pasif yapıp commit et.
+        async with test_session_factory.begin() as admin_session:
+            await admin_session.execute(
+                update(User)
+                .where(User.id == user_id)
+                .values(is_active=False)
+            )
+    finally:
+        # Admin değişikliği tamamlandıktan sonra login akışının devam etmesine izin ver.
+        continue_login.set()
+
+    response = await login_task
+
+    async with test_session_factory() as session:
+        session_count = await session.scalar(
+            select(func.count())
+            .select_from(Session)
+            .where(Session.user_id == user_id)
+        )
+
+    # Güvenli davranış: pasif hâle gelen hesap giriş yapamamalı ve session oluşmamalı.
+    assert (response.status_code, session_count) == (403, 0), (
+        response.status_code,
+        session_count,
+        response.json(),
+    )
 
 
 

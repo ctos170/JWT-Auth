@@ -161,6 +161,15 @@ async def user_login(form_data:Login_Request,req:Request,session:AsyncSession):
         now=datetime.now(timezone.utc)
         
         await lock_user_for_update(session,user_id)
+        
+        is_active = await is_user_active(user_id,session)  
+        
+        if is_active is not True:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Hesabınız şu anda devre dışı bırakılmış durumda."
+            )
+        
         await revoke_sessions(session,user_id)
         revoke_session_ids = await get_revoke_sessions_ids(session,user_id)
         live_access_rows = await get_revoke_sessions_access_token(session,revoke_session_ids)
