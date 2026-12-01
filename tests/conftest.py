@@ -8,7 +8,7 @@ from src.database.db import get_db
 from src.main import app
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, func, select
-from src.database.models.models import  User_Credential,User
+from src.database.models.models import  User_Credential,User,Session,Session_Token_Jtis
 from src.core.security import hash_password_async
 from collections.abc import AsyncGenerator
 from uuid import UUID
@@ -209,8 +209,40 @@ async def login_users_data(test_session_factory):
         )            
             
 
+@pytest.fixture
+async def refresh_data(client,login_user_data,test_session_factory):
 
+    async def login_request():
+        user_id:UUID = await login_user_data() 
+        
+        form_data = {"email":"login-test@example.com","password":"P@ssw0rd!"}
 
+        response = await client.post("/api/auth/login",json=form_data)
+
+        assert response.status_code == 200
+
+        async with test_session_factory() as session:
+            session_count = await session.scalar(
+                select(func.count())
+                .select_from(Session)
+                .where(Session.user_id == user_id)
+            )
+            session_id = await session.scalar(
+                select(Session.id)
+                .where(Session.user_id == user_id)
+            )
+            jti_count = await session.scalar(
+                    select(func.count())
+                    .select_from(Session_Token_Jtis)
+                    .where(Session_Token_Jtis.session_id == session_id)
+            )
+
+        assert session_count == 1
+        assert jti_count == 2
+
+        return user_id
+
+    return login_request
 
 
 
