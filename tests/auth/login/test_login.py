@@ -49,7 +49,7 @@ async def test_login(
       }
 
       async def login_request():
-          return await client.post("api/auth/login",json=form_data)
+          return await client.post("/api/auth/login",json=form_data)
 
       try:
         response = await login_request()
@@ -101,7 +101,7 @@ async def test_login_revokes_previous_sessions(
     }
     
     async def login_request():
-        return await client.post("api/auth/login",json=form_data)
+        return await client.post("/api/auth/login",json=form_data)
 
     try:
         first_response = await login_request()
@@ -199,7 +199,7 @@ async def test_concurrent_login_same_user(
       }
       
     async def login_request():
-        return await client.post("api/auth/login",json=form_data)
+        return await client.post("/api/auth/login",json=form_data)
 
     try:
        responses = await asyncio.gather(
