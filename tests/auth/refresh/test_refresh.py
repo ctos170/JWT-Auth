@@ -2,7 +2,7 @@ import asyncio
 import pytest
 from sqlalchemy import delete, func, select,update
 from sqlalchemy.ext.asyncio import async_sessionmaker,AsyncSession
-from src.database.models.models import Session_Token_Jtis,Session
+from src.database.models.models import Session_Token_Jtis,Session,User
 
 pytestmark = pytest.mark.anyio
 
@@ -75,3 +75,120 @@ async def test_successful_refresh(client,refresh_data,test_session_factory):
     assert active_refresh_jti_count == 1
     assert sessions_old_refresh_jti != sessions_new_refresh_jti
     assert len(added_jtis) == 2
+
+
+
+async def test_passive_account_refresh(client,refresh_data,test_session_factory):
+    user_id  = await refresh_data()
+
+    async with test_session_factory.begin() as session:
+        await session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(is_active=False)
+        )
+     
+    async with test_session_factory() as session:
+        # * İstek atılmadan önce oturumun refresh jtisi
+        sessions_refresh_jti_before_req = await session.scalar(
+            select(Session.refresh_token_jti)
+            .where(Session.user_id == user_id)
+        )
+
+
+    response = await client.post("/api/auth/refresh")
+
+    assert response.status_code == 403
+
+    async with test_session_factory() as session:
+        # * İstek atıldıktan sonra oturumun refresh jtisi 
+        sessions_refresh_jti_after_req = await session.scalar(
+            select(Session.refresh_token_jti)
+            .where(Session.user_id == user_id)
+        )
+
+        session_id = await session.scalar(
+            select(Session.id)
+            .where(Session.user_id == user_id)
+        )
+
+        jti_count = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(Session_Token_Jtis.session_id == session_id)
+        )
+
+        used_refresh_jti_count = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(
+                Session_Token_Jtis.token_type=="refresh",
+                Session_Token_Jtis.used_at.is_not(None)
+            )
+        )
+ 
+    assert sessions_refresh_jti_before_req == sessions_refresh_jti_after_req
+    assert jti_count == 2  
+    assert used_refresh_jti_count == 0  
+
+
+
+async def test_revoke_account_refresh(client,refresh_data,test_session_factory):
+    user_id  = await refresh_data()
+
+    async with test_session_factory.begin() as session:
+        await session.execute(
+            update(Session)
+            .where(Session.user_id == user_id)
+            .values(is_revoked=True)
+    ) 
+
+    async with test_session_factory() as session:
+        # * İstek atılmadan önce oturumun refresh jtisi
+        sessions_refresh_jti_before_req = await session.scalar(
+            select(Session.refresh_token_jti)
+            .where(Session.user_id == user_id)
+        )
+        
+    response = await client.post("/api/auth/refresh")
+
+    assert response.status_code == 401   
+
+    async with test_session_factory() as session:
+
+        # * İstek atıldıktan sonra oturumun refresh jtisi 
+        sessions_refresh_jti_after_req = await session.scalar(
+            select(Session.refresh_token_jti)
+            .where(Session.user_id == user_id)
+        )
+    
+        session_id = await session.scalar(
+            select(Session.id)
+            .where(Session.user_id == user_id)
+        )
+    
+        jti_count = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(Session_Token_Jtis.session_id == session_id)
+        )
+    
+        used_refresh_jti_count = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(
+                Session_Token_Jtis.token_type=="refresh",
+                Session_Token_Jtis.used_at.is_not(None)
+            )
+        )
+     
+    assert sessions_refresh_jti_before_req == sessions_refresh_jti_after_req
+    assert jti_count == 2  
+    assert used_refresh_jti_count == 0  
+     
+
+
+
+
+
+

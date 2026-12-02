@@ -238,7 +238,10 @@ async def refresh_tokens(session:AsyncSession,jti:str,user_id:UUID):
   now=datetime.now(timezone.utc)
 
   async with session.begin():
-      is_active = await is_user_active(user_id,session)  
+      await lock_user_for_update(session,user_id)
+
+      is_active = await is_user_active(user_id,session) 
+       
       if is_active is not True:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
