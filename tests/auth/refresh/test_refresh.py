@@ -2,7 +2,7 @@ import asyncio
 import pytest
 from sqlalchemy import delete, func, select,update
 from sqlalchemy.ext.asyncio import async_sessionmaker,AsyncSession
-from src.database.models.models import Session_Token_Jtis,Session,User
+from src.database.models.models import Session_Token_Jtis,Session,User,Token_Blacklist
 
 pytestmark = pytest.mark.anyio
 
@@ -188,7 +188,71 @@ async def test_revoke_account_refresh(client,refresh_data,test_session_factory):
      
 
 
+async def test_reuse_refresh_token(client,refresh_data,test_session_factory):
+    user_id = await refresh_data()
 
+    url="/api/auth/refresh"
+
+    sessions_access_jtis:list[str]=[]
+
+    try:
+       old_refresh_token = client.cookies.get("refresh_token")
+       
+       # * Successful refresh request to reuse refresh token
+       succes_response = await client.post(url)
+
+       assert succes_response.status_code == 200
+      
+       response = await client.post(url,cookies={"refresh_token": old_refresh_token},)
+      
+       assert response.status_code == 401 
+      
+       async with test_session_factory()  as session:
+        revoke_session_count = await session.scalar(
+            select(func.count())
+            .select_from(Session)
+            .where(Session.is_revoked.is_(True))  
+        )  
+
+        session_id = await session.scalar(
+            select(Session.id)
+            .where(Session.user_id == user_id)
+        )  
+
+        revoke_jti_count = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(Session_Token_Jtis.revoked_at.is_not(None))
+        )
+
+        result = await session.scalars(
+            select(Session_Token_Jtis.jti)
+            .where(
+                Session_Token_Jtis.token_type == "access",
+                Session_Token_Jtis.session_id == session_id,
+            )
+        ) 
+
+        access_jtis = result.all()
+
+        sessions_access_jtis = access_jtis
+        
+        blacklist_count = await session.scalar(
+            select(func.count())
+            .select_from(Token_Blacklist)
+            .where(Token_Blacklist.jti.in_(access_jtis))
+        )
+      
+       assert revoke_session_count == 1    
+       assert revoke_jti_count == 4
+       assert blacklist_count == 2
+
+    finally:
+        async with test_session_factory.begin() as session:
+            await session.execute(
+                delete(Token_Blacklist)
+                .where(Token_Blacklist.jti.in_(sessions_access_jtis))
+            ) 
 
 
 
