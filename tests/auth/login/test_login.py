@@ -43,20 +43,16 @@ async def test_login(
          email_verified=email_verified,
       )
 
-      form_data = {
+      form_data =  {
          "email": email ,
          "password": password  
       }
 
-      async def login_request():
-          return await client.post("/api/auth/login",json=form_data)
+      response = await client.post("/api/auth/login",json=form_data)
 
-      try:
-        response = await login_request()
+      assert response.status_code == expected_status
 
-        assert response.status_code == expected_status
-
-        async with test_session_factory() as session:
+      async with test_session_factory() as session:
              session_count = await session.scalar(
                  select(func.count())
                  .select_from(Session)
@@ -72,17 +68,10 @@ async def test_login(
                  .where(Session_Token_Jtis.session_id == session_id)
              )
 
-        assert session_count == expected_session_count
-        assert jti_count == expected_jti_count
+      assert session_count == expected_session_count
+      assert jti_count == expected_jti_count
         
-      finally:
-         async with test_session_factory.begin() as session :
-            await session.execute(
-               delete(Session)
-               .where(Session.user_id == user_id)
-            )
-
-
+  
 async def test_login_revokes_previous_sessions(
     client,
     test_session_factory:async_sessionmaker[AsyncSession],
