@@ -3,6 +3,8 @@ import pytest
 from sqlalchemy import delete, func, select,update
 from sqlalchemy.ext.asyncio import async_sessionmaker,AsyncSession
 from src.database.models.models import Session_Token_Jtis,Session,User,Token_Blacklist
+from src.core.security import create_refresh_token,create_random_token
+
 
 pytestmark = pytest.mark.anyio
 
@@ -253,6 +255,93 @@ async def test_reuse_refresh_token(client,refresh_data,test_session_factory):
                 delete(Token_Blacklist)
                 .where(Token_Blacklist.jti.in_(sessions_access_jtis))
             ) 
+
+
+
+async def test_refresh_rejects_token_without_jti_history(
+ client,
+ test_session_factory,
+ refresh_data,
+):  
+    """
+    Geçerli imzalı refresh token gönderilir ama 
+    jti session_token_jtis ve session tablosunda bulunamaz
+    """ 
+    user_id  = await refresh_data()
+
+    refresh_jti = create_random_token()
+
+    refresh_token = create_refresh_token(str(user_id),refresh_jti)
+
+    async with test_session_factory() as session:
+        # * İstek atılmadan önce oturumun refresh jtisi
+        sessions_refresh_jti_before_req = await session.scalar(
+            select(Session.refresh_token_jti)
+            .where(Session.user_id == user_id)
+        )
+
+    response = await client.post(
+        "/api/auth/refresh",
+        cookies={"refresh_token":refresh_token}
+    )
+
+    assert response.status_code == 401
+
+    async with test_session_factory() as session:
+        sessions_refresh_jti_after_req = await session.scalar(
+            select(Session.refresh_token_jti)
+            .where(Session.user_id == user_id)
+        )
+
+        session_id = await session.scalar(
+            select(Session.id)
+            .where(Session.user_id == user_id, ))
+
+        # * Oluşturduğumuz jti ile oturumun bulunamadığının doğrulaması. 
+        session_count = await session.scalar(
+           select(func.count())
+           .select_from(Session)
+           .where(
+               Session.user_id == user_id,
+               Session.refresh_token_jti == refresh_jti,
+            )
+        )
+
+        # * Geçmiş kayıtta oluşturduğumuz jti ile kaydın olmadığının doğrulaması
+        refresh_jti_count = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(
+                Session_Token_Jtis.session_id == session_id,
+                Session_Token_Jtis.jti == refresh_jti,
+                Session_Token_Jtis.token_type == "refresh"
+                )
+            )
+            
+        used_refresh_jti_count = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(
+                Session_Token_Jtis.token_type=="refresh",
+                Session_Token_Jtis.used_at.is_not(None)
+            )
+        )
+
+        total_jti = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(Session_Token_Jtis.session_id == session_id)
+        )
+
+    assert sessions_refresh_jti_before_req == sessions_refresh_jti_after_req
+    assert session_count == 0
+    assert refresh_jti_count == 0
+    assert used_refresh_jti_count == 0
+    assert total_jti == 2
+
+
+
+
 
 
 
