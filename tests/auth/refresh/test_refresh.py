@@ -42,6 +42,7 @@ async def test_successful_refresh(client,refresh_data,test_session_factory):
            select(func.count())
            .select_from(Session_Token_Jtis)
            .where(
+               Session_Token_Jtis.session_id == session_id,
                Session_Token_Jtis.token_type=="refresh",
                Session_Token_Jtis.used_at.is_not(None)
            )
@@ -51,6 +52,7 @@ async def test_successful_refresh(client,refresh_data,test_session_factory):
             select(func.count())
             .select_from(Session_Token_Jtis)
             .where(
+                Session_Token_Jtis.session_id == session_id,
                 Session_Token_Jtis.token_type=="refresh",
                 Session_Token_Jtis.used_at.is_(None)
             )
@@ -124,6 +126,7 @@ async def test_passive_account_refresh(client,refresh_data,test_session_factory)
             select(func.count())
             .select_from(Session_Token_Jtis)
             .where(
+                Session_Token_Jtis.session_id == session_id,
                 Session_Token_Jtis.token_type=="refresh",
                 Session_Token_Jtis.used_at.is_not(None)
             )
@@ -179,6 +182,7 @@ async def test_revoke_account_refresh(client,refresh_data,test_session_factory):
             select(func.count())
             .select_from(Session_Token_Jtis)
             .where(
+                Session_Token_Jtis.session_id == session_id,
                 Session_Token_Jtis.token_type=="refresh",
                 Session_Token_Jtis.used_at.is_not(None)
             )
@@ -224,7 +228,10 @@ async def test_reuse_refresh_token(client,refresh_data,test_session_factory):
         revoke_jti_count = await session.scalar(
             select(func.count())
             .select_from(Session_Token_Jtis)
-            .where(Session_Token_Jtis.revoked_at.is_not(None))
+            .where(
+                Session_Token_Jtis.session_id == session_id,
+                Session_Token_Jtis.revoked_at.is_not(None)
+                )
         )
 
         result = await session.scalars(
@@ -322,6 +329,7 @@ async def test_refresh_rejects_token_without_jti_history(
             select(func.count())
             .select_from(Session_Token_Jtis)
             .where(
+                Session_Token_Jtis.session_id == session_id,
                 Session_Token_Jtis.token_type=="refresh",
                 Session_Token_Jtis.used_at.is_not(None)
             )
@@ -341,7 +349,114 @@ async def test_refresh_rejects_token_without_jti_history(
 
 
 
+async def test_concurrent_refresh(client,test_session_factory,refresh_data):
+    user_id = await refresh_data()
 
+    sessions_access_jtis:list[str]=[]
+    
+    old_refresh_token = client.cookies.get("refresh_token")
+
+    async with test_session_factory() as session:
+        session_id = await session.scalar(
+            select(Session.id)
+            .where(Session.user_id == user_id)
+        ) 
+
+        result_for_old_jtis = await session.scalars(
+            select(Session_Token_Jtis.jti)
+             .where(Session_Token_Jtis.session_id == session_id)
+        )
+
+        old_jtis = set(result_for_old_jtis.all())
+
+    async def refresh_request():
+        return await  client.post("/api/auth/refresh",cookies={"refresh_token":old_refresh_token})
+
+    try:
+        responses = await asyncio.gather(
+            refresh_request(),
+            refresh_request(),
+            refresh_request(),
+            return_exceptions=True
+        )
+
+        assert [response.status_code for response in responses]  == [200,401,401]# type: ignore
+
+        async with test_session_factory() as session:
+            # * İsteklerden birinin başarılı olduğunu doğrulama
+            total_jti_count = await session.scalar(
+                select(func.count())
+                .select_from(Session_Token_Jtis)
+                .where(Session_Token_Jtis.session_id == session_id)
+            )
+
+            result_for_new_jtis = await session.scalars(
+                select(Session_Token_Jtis.jti)
+                .where(Session_Token_Jtis.session_id == session_id)
+            )
+
+            new_jtis = set(result_for_new_jtis.all())
+
+            adedd_jtis = new_jtis - old_jtis
+
+            # * Diğer istekler başarısız olacak.Yeniden kullanım tespit edilecek. 
+            revoke_session_count = await session.scalar(
+                select(func.count())
+                .select_from(Session)
+                .where(Session.is_revoked.is_(True))  
+            )
+
+            revoke_jti_count = await session.scalar(
+                select(func.count())
+                .select_from(Session_Token_Jtis)
+                .where(
+                    Session_Token_Jtis.session_id == session_id,
+                    Session_Token_Jtis.revoked_at.is_not(None)
+                )
+            )
+
+            used_refresh_jti_count = await session.scalar(
+                select(func.count())
+                .select_from(Session_Token_Jtis)
+                .where(
+                    Session_Token_Jtis.session_id == session_id,
+                    Session_Token_Jtis.token_type=="refresh",
+                    Session_Token_Jtis.used_at.is_not(None)
+                )
+            )
+
+            result_for_access_jtis = await session.scalars(
+                select(Session_Token_Jtis.jti)
+                .where(
+                    Session_Token_Jtis.session_id == session_id,
+                    Session_Token_Jtis.token_type == "access"
+                )
+            )
+
+            access_jtis = result_for_access_jtis.all()
+
+            sessions_access_jtis = access_jtis
+
+            blacklist_count = await session.scalar(
+                select(func.count())
+                .select_from(Token_Blacklist)
+                .where(Token_Blacklist.jti.in_(access_jtis))
+            )
+        
+        assert total_jti_count == 4
+        assert len(adedd_jtis) == 2
+        assert revoke_session_count == 1
+        assert revoke_jti_count == 4
+        assert used_refresh_jti_count == 1 
+        assert blacklist_count == 2
+
+    finally:
+        async with test_session_factory.begin() as session:
+            await session.execute(
+                delete(Token_Blacklist)
+                .where(Token_Blacklist.jti.in_(sessions_access_jtis))
+            ) 
+        
 
 
 
