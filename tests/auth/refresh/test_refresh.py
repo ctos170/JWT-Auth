@@ -459,4 +459,142 @@ async def test_concurrent_refresh(client,test_session_factory,refresh_data):
         
 
 
+async def test_reused_refresh_token_from_revoked_session_does_not_revoke_new_session(
+ client,
+ test_session_factory,
+ refresh_data       
+):
 
+    user_id = await refresh_data()
+
+    url = "/api/auth/refresh"
+
+    revoke_sessions_access_jti_list : list[str] = []
+
+    refresh_token = client.cookies.get("refresh_token")
+
+    try:
+       refresh_response = await client.post(url)
+
+       async with test_session_factory() as session:
+            old_session_id = await session.scalar(
+                select(Session.id)
+                .where(Session.user_id == user_id)
+            )
+    
+            total_jti_count =  await session.scalar(
+                select(func.count())
+                .select_from(Session_Token_Jtis)
+                .where(Session_Token_Jtis.session_id == old_session_id)
+            )
+    
+            used_refresh_jti_count = await session.scalar(
+               select(func.count())
+               .select_from(Session_Token_Jtis)
+               .where(
+                   Session_Token_Jtis.session_id == old_session_id,
+                   Session_Token_Jtis.token_type == "refresh",
+                   Session_Token_Jtis.used_at.is_not(None)
+                )
+            )
+
+       assert refresh_response.status_code == 200
+       assert total_jti_count == 4
+       assert used_refresh_jti_count == 1
+
+       form_data = {
+            "email":"login-test@example.com",
+            "password":"P@ssw0rd!" 
+        }
+       
+       login_response = await client.post("/api/auth/login",json=form_data)
+
+       async with test_session_factory() as session:
+            revoke_session_count = await session.scalar(
+                 select(func.count())
+                .select_from(Session)
+                .where(
+                    Session.user_id == user_id,
+                    Session.is_revoked.is_(True)
+                )
+            )
+             
+            active_session_count_before_replay = await session.scalar(
+                 select(func.count())
+                .select_from(Session)
+                .where(
+                    Session.user_id == user_id,
+                    Session.is_revoked.is_(False)
+                )
+            )
+            
+       assert login_response.status_code == 200
+       assert active_session_count_before_replay == 1
+       assert revoke_session_count == 1
+       
+   
+       rejected_refresh_response = await client.post(
+           url,
+           cookies={"refresh_token":refresh_token}
+       )
+
+       async with test_session_factory() as session:   
+            active_session_count_after_replay = await session.scalar(
+                select(func.count())
+                .select_from(Session)
+                .where(
+                    Session.user_id == user_id,
+                    Session.is_revoked.is_(False)
+                )
+            )
+
+            result_for_revoke_session_access_jtis = await session.scalars(
+                select(Session_Token_Jtis.jti)
+                .where(
+                    Session_Token_Jtis.session_id == old_session_id,
+                    Session_Token_Jtis.token_type == "access"
+                )
+           )  
+            
+            revoke_session_access_jtis = result_for_revoke_session_access_jtis.all()
+            revoke_sessions_access_jti_list = revoke_session_access_jtis
+
+            active_session_id = await session.scalar(
+                select(Session.id)
+                .where(
+                    Session.user_id == user_id,
+                    Session.is_revoked.is_(False)
+                )
+            )
+             
+            blacklist_count_for_revoke_session = await session.scalar(
+                select(func.count())
+                .select_from(Token_Blacklist)
+                .where(Token_Blacklist.jti.in_(revoke_session_access_jtis))
+            )
+            
+            active_session_access_jti = await session.scalar(
+                select(Session_Token_Jtis.jti)
+                .where(
+                    Session_Token_Jtis.session_id == active_session_id,
+                    Session_Token_Jtis.token_type == "access"
+                )
+            )
+
+            blacklist_count_for_active_session = await session.scalar(
+                select(func.count())
+                .select_from(Token_Blacklist)
+                .where(Token_Blacklist.jti == active_session_access_jti)
+            )
+   
+       assert rejected_refresh_response.status_code == 401
+       # * Eski kullanılmış refresh token'ın yeni oturumu etkilemediğinin doğrulamaları
+       assert blacklist_count_for_active_session == 0
+       assert active_session_count_after_replay == 1
+       assert blacklist_count_for_revoke_session == 2 # * Bu tokenler içinci oturum açılıncda blackliste eklendi.Refreh tokenın yeniden kullanımında değil.
+    finally:
+        async with test_session_factory.begin() as session:
+            await session.execute(
+                delete(Token_Blacklist)
+                .where(Token_Blacklist.jti.in_(revoke_sessions_access_jti_list))
+            )
