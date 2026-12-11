@@ -42,7 +42,7 @@ async def get_current_user(
             detail="Oturumunuzdan çıkış yapılmıştır.Lütfen tekrar giriş yapınız."
         )
 
-    active_token = await get_active_access_token_jti(jti, session)
+    active_token = await get_active_access_token_jti(jti,user_id, session)
     if not active_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

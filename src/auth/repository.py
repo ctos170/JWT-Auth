@@ -11,7 +11,7 @@ from pydantic_extra_types.phone_numbers import PhoneNumber
 
 
 async def lock_user_for_update(session:AsyncSession,user_id:UUID):
-    "Eş zamanlı giril isteğinde satırı kilitler."
+    "Eş zamanlı isteklerde satırı kilitler."
     await session.scalars(
         select(User)
         .where(User.id == user_id)
@@ -196,7 +196,7 @@ async def get_access_token_by_jti(jti:str,session:AsyncSession):
     return result.one_or_none()
 
 
-async def get_active_access_token_jti(jti: str, session: AsyncSession):
+async def get_active_access_token_jti(jti: str,user_id:UUID ,session: AsyncSession):
     """Return an unrevoked access-token record and its session, if still active."""
     now = datetime.now(timezone.utc)
     stmt = (
@@ -207,6 +207,7 @@ async def get_active_access_token_jti(jti: str, session: AsyncSession):
             Session_Token_Jtis.token_type == "access",
             Session_Token_Jtis.revoked_at.is_(None),
             Session_Token_Jtis.expires_at > now,
+            Session.user_id == user_id,
             Session.is_revoked.is_(False),
             Session.expires_at > now,
         )

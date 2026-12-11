@@ -374,9 +374,12 @@ async def refresh_tokens(session:AsyncSession,jti:str,user_id:UUID):
 async def user_logout(session:AsyncSession,payload:dict[str,Any]):
     
     access_jti = payload["jti"] 
-    expires = payload["exp"]
-
+    expires = payload["exp"] 
+    user_id = payload["sub"]
+    
     async with session.begin() :
+       await lock_user_for_update(session,user_id)
+
        access_token_jti = await get_access_token_by_jti(access_jti,session)
        
        if access_token_jti :
@@ -386,7 +389,7 @@ async def user_logout(session:AsyncSession,payload:dict[str,Any]):
        )
     
 
-       active_token = await get_active_access_token_jti(access_jti,session)
+       active_token = await get_active_access_token_jti(access_jti,user_id,session)
     
        if not active_token:
             raise HTTPException(
@@ -394,7 +397,7 @@ async def user_logout(session:AsyncSession,payload:dict[str,Any]):
                 detail="Aktif oturum bulunamadı.Oturumunuzun süresi dolmuş veya çıkış yapılmış.Lütfen tekrar giriş yapın."
         )
 
-       active_session =  active_token.session
+       active_session = active_token.session
        active_session.is_revoked = True
     
        now = datetime.now(timezone.utc)
