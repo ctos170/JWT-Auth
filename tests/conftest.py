@@ -11,7 +11,15 @@ from sqlalchemy import delete, func, select
 from src.database.models.models import  User_Credential,User,Session,Session_Token_Jtis
 from src.core.security import hash_password_async
 from collections.abc import AsyncGenerator
+from collections.abc import Awaitable, Callable
 from uuid import UUID
+from typing import TypedDict
+
+
+class LoggedInUserData(TypedDict):
+    user_id: UUID
+    access_token: str
+    refresh_token: str
 
 # Load the project .env so the test suite can read TEST_DATABASE_URL.
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -72,7 +80,7 @@ async def login_user_data(test_session_factory):
     """
     created_user_ids = []
     
-    async def create_user(is_active=True, email_verified=True):
+    async def create_user(is_active=True, email_verified=True)->UUID:
        user_dict={
          "name": "TestUser",
          "surname": "TestUserSurname",
@@ -210,10 +218,14 @@ async def login_users_data(test_session_factory):
             
 
 @pytest.fixture
-async def refresh_data(client,login_user_data,test_session_factory):
-
-    async def login_request():
-        user_id:UUID = await login_user_data() 
+async def logged_in_user_data(
+    client,
+    login_user_data:Callable[...,Awaitable[UUID]],
+    test_session_factory):
+    
+        
+    async def login_request()->LoggedInUserData:
+        user_id = await login_user_data() 
         
         form_data = {"email":"login-test@example.com","password":"P@ssw0rd!"}
 
@@ -240,11 +252,18 @@ async def refresh_data(client,login_user_data,test_session_factory):
         assert session_count == 1
         assert jti_count == 2
 
-        return user_id
+        access_token:str = response.json()["access_token"]
+        refresh_token:str = client.cookies.get("refresh_token")
+        
+        data : LoggedInUserData = {
+            "user_id":user_id,
+            "access_token":access_token,
+            "refresh_token":refresh_token
+        }
+
+        return  data
 
     return login_request
-
-
 
 
 

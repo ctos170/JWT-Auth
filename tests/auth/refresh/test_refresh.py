@@ -5,12 +5,20 @@ from sqlalchemy.ext.asyncio import async_sessionmaker,AsyncSession
 from src.database.models.models import Session_Token_Jtis,Session,User,Token_Blacklist
 from src.core.security import create_refresh_token,create_random_token
 from datetime import datetime,timezone,timedelta
+from collections.abc import Awaitable, Callable
+from conftest import LoggedInUserData
+
 
 pytestmark = pytest.mark.anyio
 
 
-async def test_successful_refresh(client,refresh_data,test_session_factory):
-    user_id  = await refresh_data()
+async def test_successful_refresh(
+    client,
+    logged_in_user_data: Callable[..., Awaitable[LoggedInUserData]],
+    test_session_factory,
+):
+    data = await logged_in_user_data()
+    user_id = data["user_id"]
 
     async with test_session_factory() as session:
         session_id = await session.scalar(
@@ -82,8 +90,14 @@ async def test_successful_refresh(client,refresh_data,test_session_factory):
 
 
 
-async def test_passive_account_refresh(client,refresh_data,test_session_factory):
-    user_id  = await refresh_data()
+async def test_passive_account_refresh(
+    client,
+    logged_in_user_data: Callable[..., Awaitable[LoggedInUserData]],
+    test_session_factory,
+):
+    data = await logged_in_user_data()
+    user_id = data["user_id"]
+    
 
     async with test_session_factory.begin() as session:
         await session.execute(
@@ -138,8 +152,14 @@ async def test_passive_account_refresh(client,refresh_data,test_session_factory)
 
 
 
-async def test_revoke_account_refresh(client,refresh_data,test_session_factory):
-    user_id  = await refresh_data()
+async def test_revoke_account_refresh(
+    client,
+    logged_in_user_data: Callable[..., Awaitable[LoggedInUserData]],
+    test_session_factory,
+):
+    data = await logged_in_user_data()
+    user_id = data["user_id"]
+    
 
     async with test_session_factory.begin() as session:
         await session.execute(
@@ -194,15 +214,22 @@ async def test_revoke_account_refresh(client,refresh_data,test_session_factory):
      
 
 
-async def test_reuse_refresh_token(client,refresh_data,test_session_factory):
-    user_id = await refresh_data()
+async def test_reuse_refresh_token(
+    client,
+    logged_in_user_data: Callable[..., Awaitable[LoggedInUserData]],
+    test_session_factory,
+):
+    data = await logged_in_user_data()
+
+    user_id = data["user_id"]
+    
 
     url="/api/auth/refresh"
 
     sessions_access_jtis:list[str]=[]
 
     try:
-       old_refresh_token = client.cookies.get("refresh_token")
+       old_refresh_token:str = data["refresh_token"]
        
        # * Successful refresh request to reuse refresh token
        succes_response = await client.post(url)
@@ -268,13 +295,14 @@ async def test_reuse_refresh_token(client,refresh_data,test_session_factory):
 async def test_refresh_rejects_token_without_jti_history(
  client,
  test_session_factory,
- refresh_data,
+ logged_in_user_data: Callable[..., Awaitable[LoggedInUserData]],
 ):  
     """
     Geçerli imzalı refresh token gönderilir ama 
     jti session_token_jtis ve session tablosunda bulunamaz
     """ 
-    user_id  = await refresh_data()
+    data = await logged_in_user_data()
+    user_id = data["user_id"]
 
     refresh_jti = create_random_token()
 
@@ -349,12 +377,17 @@ async def test_refresh_rejects_token_without_jti_history(
 
 
 
-async def test_concurrent_refresh(client,test_session_factory,refresh_data):
-    user_id = await refresh_data()
+async def test_concurrent_refresh(
+    client,
+    test_session_factory,
+    logged_in_user_data: Callable[..., Awaitable[LoggedInUserData]],
+):
+    data = await logged_in_user_data()
+    user_id = data["user_id"]
 
     sessions_access_jtis:list[str]=[]
     
-    old_refresh_token = client.cookies.get("refresh_token")
+    old_refresh_token:str = data["refresh_token"]
 
     async with test_session_factory() as session:
         session_id = await session.scalar(
@@ -462,16 +495,17 @@ async def test_concurrent_refresh(client,test_session_factory,refresh_data):
 async def test_reused_refresh_token_from_revoked_session_does_not_revoke_new_session(
  client,
  test_session_factory,
- refresh_data       
+ logged_in_user_data: Callable[..., Awaitable[LoggedInUserData]],
 ):
 
-    user_id = await refresh_data()
+    data = await logged_in_user_data()
+    user_id = data["user_id"]
 
     url = "/api/auth/refresh"
 
     revoke_sessions_access_jti_list : list[str] = []
 
-    refresh_token = client.cookies.get("refresh_token")
+    refresh_token = data["refresh_token"]
 
     try:
        refresh_response = await client.post(url)
@@ -601,8 +635,13 @@ async def test_reused_refresh_token_from_revoked_session_does_not_revoke_new_ses
 
 
 
-async def test_refresh_rejects_expired_session(client,test_session_factory,refresh_data):
-    user_id = await refresh_data()
+async def test_refresh_rejects_expired_session(
+    client,
+    test_session_factory,
+    logged_in_user_data: Callable[..., Awaitable[LoggedInUserData]],
+):
+    data = await logged_in_user_data()
+    user_id = data["user_id"]
 
     now = datetime.now(timezone.utc)
 
