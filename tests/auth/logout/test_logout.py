@@ -4,7 +4,8 @@ from sqlalchemy import delete, func, select,update
 from src.database.models.models import Session,Session_Token_Jtis,Token_Blacklist
 from collections.abc import Awaitable, Callable
 from conftest import LoggedInUserData
-
+from src.core.security import verify_token
+from datetime import datetime,timezone
 
 pytestmark = pytest.mark.anyio
 
@@ -149,8 +150,93 @@ async def test_concurrent_logut_with_same_access_token(
             )
 
 
+async def test_logout_with_blacklisted_access_token(
+    client,
+    test_session_factory,
+    logged_in_user_data:Callable[...,Awaitable[LoggedInUserData]]  
+):  
+    """
+     The access token should be added to the blacklist,
+     while the session remains active.
+    """
+    data = await logged_in_user_data()
+    
+    user_id = data["user_id"]
+    access_token = data["access_token"] 
 
+    payload = verify_token(access_token,"access")
 
+    access_jti = payload["jti"]
+    expires = payload["exp"] 
 
+    now = datetime.now(timezone.utc)
+    
+    expires_at = datetime.fromtimestamp(expires, tz=timezone.utc)
 
+    async with test_session_factory.begin() as session:
+        session.add(
+            Token_Blacklist(
+                jti=access_jti,
+                revoked_at=now,
+                expires_at=expires_at
+            )
+        )
+
+    async with test_session_factory() as session:
+        session_id = await session.scalar(
+            select(Session.id)
+            .where(Session.user_id == user_id)
+        )
+
+        access_jti_before_req = await session.scalar(
+            select(Session_Token_Jtis.jti)
+            .where(
+                Session_Token_Jtis.session_id==session_id,
+                Session_Token_Jtis.token_type=="access"
+            )
+        )
+
+        blacklist_count_before_req = await session.scalar(
+            select(func.count())
+            .select_from(Token_Blacklist)
+            .where(Token_Blacklist.jti == access_jti_before_req)
+        ) 
+
+    #  * Confirm the test setup blacklisted this JTI before the logout request.
+    assert blacklist_count_before_req == 1
+        
+    response = await client.post(
+        "/api/auth/logout",
+        headers={"Authorization": f"Bearer {access_token}"}
+    )
+
+    async with test_session_factory() as session:
+        active_session_count = await session.scalar(
+            select(func.count())
+            .select_from(Session)
+            .where(
+                Session.user_id == user_id,
+                Session.is_revoked.is_(False)
+            )
+        )
+
+        access_jti_after_req = await session.scalar(
+            select(Session_Token_Jtis.jti)
+            .where(
+                Session_Token_Jtis.session_id==session_id,
+                Session_Token_Jtis.token_type=="access"
+            )
+        )
+
+        blacklist_count_after_req = await session.scalar(
+            select(func.count())
+            .select_from(Token_Blacklist)
+            .where(Token_Blacklist.jti == access_jti_after_req)
+        ) 
+
+    assert response.status_code == 401
+    assert active_session_count == 1
+    assert blacklist_count_after_req == 1
+
+    print(response.json())
 
