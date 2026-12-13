@@ -1,4 +1,6 @@
 .env
+notes.txt
+proje.txt
 .env.*
 !.env.example
 .venv/

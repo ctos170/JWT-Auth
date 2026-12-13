@@ -9,7 +9,9 @@ FastAPI, PostgreSQL ve asenkron SQLAlchemy ile geliştirilen JWT tabanlı kimlik
 - Refresh token rotation ve eski refresh tokenın tekrar kullanımını tespit etme
 - Veritabanında oturum ve token JTI takibi
 - Logout, parola değiştirme ve yeni girişte eski oturumları geçersiz kılma
+- E-posta doğrulama ve doğrulama bağlantısını yeniden gönderme
 - E-posta ile tek kullanımlık parola sıfırlama
+- SlowAPI ile endpoint bazlı rate limit
 - Alembic veritabanı migration'ları
 
 ## Teknolojiler
@@ -71,9 +73,13 @@ Swagger arayüzü `http://127.0.0.1:8000/docs` adresinde açılır.
 | `POST` | `/api/auth/login` | Giriş; access token gövdede, refresh token HttpOnly cookie'de döner |
 | `POST` | `/api/auth/refresh` | Refresh cookie ile tokenları yenileme |
 | `POST` | `/api/auth/logout` | Oturumu kapatma |
+| `POST` | `/api/auth/email-verification/resend` | E-posta doğrulama bağlantısını yeniden gönderme |
+| `POST` | `/api/auth/email-verification/verify` | Tek kullanımlık token ile e-posta adresini doğrulama |
 | `POST` | `/api/auth/forgot-password` | E-posta ile parola sıfırlama talebi |
 | `POST` | `/api/auth/reset-password` | Tek kullanımlık token ile yeni parola belirleme |
 | `GET` | `/api/users/me` | Giriş yapan kullanıcının profili; Bearer access token gerektirir |
+
+> Not: E-posta doğrulama endpoint'i mevcut kodda `GET` olarak tanımlı. `POST` metoduna dönüştürülecek.
 
 ## Testler
 
@@ -85,4 +91,11 @@ alembic upgrade head
 pytest
 ```
 
-Mevcut otomatik test aynı e-posta ile eşzamanlı kayıt girişiminde tek kaydın oluşturulmasını ve diğer isteğin `409 Conflict` almasını kontrol ediyor. Diğer auth akışları ve parola sıfırlama senaryoları için testler geliştirme planındadır.
+Otomatik testler `tests/auth` altında akışlara göre düzenlenmiştir:
+
+- **Kayıt:** başarılı kayıt, önceden kayıtlı e-posta, geçersiz giriş verisi, hata eşlemesi ve aynı e-posta/telefon numarasıyla eşzamanlı kayıt girişimleri.
+- **Giriş:** başarılı ve başarısız giriş durumları, önceki oturumların iptali, aynı veya farklı kullanıcılarla eşzamanlı giriş ve giriş sırasında hesabın devre dışı bırakılması.
+- **Refresh:** başarılı token yenileme, pasif hesap veya iptal edilmiş oturum, tokenın tekrar kullanılması, JTI geçmişi bulunmayan token, eşzamanlı yenileme ve süresi dolmuş oturum.
+- **Logout:** başarılı çıkış, aynı access tokenla eşzamanlı çıkış, blacklist'te bulunan token ve iptal edilmiş oturumla çıkış.
+
+Testler `TEST_DATABASE_URL` ile uygulama veritabanından ayrı bir PostgreSQL veritabanı kullanır. Rate limitler test sürecinde de etkin olduğundan, tüm testleri tek seferde çalıştırmak limitlere takılabilir; gerektiğinde akışları ayrı pytest komutlarıyla çalıştırın. E-posta doğrulama ve parola sıfırlama akışlarının otomatik testleri henüz eklenmemiştir.
