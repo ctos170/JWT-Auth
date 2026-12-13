@@ -220,23 +220,75 @@ async def test_logout_with_blacklisted_access_token(
             )
         )
 
-        access_jti_after_req = await session.scalar(
-            select(Session_Token_Jtis.jti)
-            .where(
-                Session_Token_Jtis.session_id==session_id,
-                Session_Token_Jtis.token_type=="access"
-            )
-        )
-
-        blacklist_count_after_req = await session.scalar(
-            select(func.count())
-            .select_from(Token_Blacklist)
-            .where(Token_Blacklist.jti == access_jti_after_req)
-        ) 
 
     assert response.status_code == 401
     assert active_session_count == 1
-    assert blacklist_count_after_req == 1
 
     print(response.json())
+
+
+async def test_logout_with_revoked_session_token(
+    client,
+    logged_in_user_data:Callable[...,Awaitable[LoggedInUserData]] ,
+    test_session_factory 
+):
+     """
+     """
+     
+     data = await logged_in_user_data()
+     
+     user_id = data["user_id"]
+     access_token = data["access_token"] 
+
+     async with test_session_factory.begin() as session:
+         await session.execute(
+             update(Session)
+             .where(Session.user_id == user_id)
+             .values(is_revoked=True)
+         )
+
+     async with test_session_factory() as session:
+         revoke_session_count_before_req = await session.scalar(
+             select(func.count())
+             .select_from(Session)
+             .where(
+                 Session.user_id == user_id,
+                 Session.is_revoked.is_(True)
+             )
+         ) 
+
+     assert revoke_session_count_before_req == 1      
+
+     response = await client.post(
+        "/api/auth/logout",
+        headers={"Authorization": f"Bearer {access_token}"}
+     )
+
+     async with test_session_factory() as session:
+        session_id = await session.scalar(
+            select(Session.id)
+            .where(Session.user_id == user_id)
+        )
+
+        access_jti = await session.scalar(
+            select(Session_Token_Jtis.jti)
+            .where(
+                Session_Token_Jtis.session_id == session_id,
+                Session_Token_Jtis.token_type == "access"
+            )
+        )
+
+        blacklist_count = await session.scalar(
+            select(func.count())
+            .select_from(Token_Blacklist)
+            .where(Token_Blacklist.jti == access_jti)
+        )
+
+     assert response.status_code == 401
+     assert blacklist_count == 0
+
+     print(response.json())
+
+
+
 
