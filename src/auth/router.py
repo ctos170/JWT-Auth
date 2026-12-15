@@ -6,7 +6,7 @@ from .schemas import Register_Request,Login_Request
 from .service import register_user,user_login,refresh_tokens,user_logout
 from src.core.config import settings
 from src.core.dependencies import verify_refresh_token,get_access_payload
-from typing import Any
+from typing import Any,Annotated
 from .password_reset.router import router as password_reset_router
 from .email_verification.router import router as email_verification_router
 from src.core.limiter import limiter
@@ -17,6 +17,7 @@ router = APIRouter()
 router.include_router(password_reset_router)
 router.include_router(email_verification_router,prefix="/email-verification")
 
+GetDb = Annotated[AsyncSession,Depends(get_db)]
 
 @router.post("/register",status_code=status.HTTP_201_CREATED,summary="Kullanıcı kayıt")
 @limiter.limit("5/minute")
@@ -24,7 +25,7 @@ async def register(
    request: Request,
    background_tasks:BackgroundTasks,
    form_data:Register_Request,
-   session:AsyncSession=Depends(get_db)
+   session:GetDb
    ):
    
    result = await register_user(form_data,session,background_tasks)
@@ -34,7 +35,7 @@ async def register(
 
 @router.post("/login",status_code=status.HTTP_200_OK,summary="Giriş")
 @limiter.limit("5/minute")
-async def login(request: Request,form_data:Login_Request,session:AsyncSession=Depends(get_db)):
+async def login(request: Request,form_data:Login_Request,session:GetDb):
 
    result : dict[str, str] = await user_login(form_data,request,session)
 
@@ -69,9 +70,8 @@ async def login(request: Request,form_data:Login_Request,session:AsyncSession=De
 @limiter.limit("10/minute")
 async def refresh(
    request: Request,
-   payload:dict[str,Any]=Depends(verify_refresh_token),
-   session:AsyncSession=Depends(get_db)
-
+   session:GetDb,
+   payload:dict[str,Any]=Depends(verify_refresh_token)
    ):
 
    result : dict[str, str] = await refresh_tokens(session,payload["jti"],UUID(payload["sub"]))
@@ -104,8 +104,8 @@ async def refresh(
 
 @router.post("/logout",status_code=status.HTTP_200_OK,summary="Çıkış yapma")
 async def logout(
-   payload:dict[str,Any]=Depends(get_access_payload),
-   session:AsyncSession=Depends(get_db)
+   session:GetDb,
+   payload:dict[str,Any]=Depends(get_access_payload)
    ):
    
    result = await user_logout(session,payload)

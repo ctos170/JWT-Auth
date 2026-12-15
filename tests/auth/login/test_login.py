@@ -4,6 +4,8 @@ from sqlalchemy import delete, func, select,update
 from src.database.models.models import Session,Session_Token_Jtis,Token_Blacklist,User
 from sqlalchemy.ext.asyncio import async_sessionmaker,AsyncSession
 from src.auth import service as auth_service
+from collections.abc import Awaitable, Callable
+from conftest import CretedUserData
 
 pytestmark = pytest.mark.anyio
 
@@ -34,14 +36,16 @@ async def test_login(
     email_verified,
     client,
     test_session_factory:async_sessionmaker[AsyncSession],
-    login_user_data
+    created_user_data:Callable[...,Awaitable[CretedUserData]]
     ):
       "basic login scenarios"
       
-      user_id = await login_user_data(
+      data = await created_user_data(
          is_active=is_active,
          email_verified=email_verified,
       )
+
+      user_id = data["user_id"]
 
       form_data =  {
          "email": email ,
@@ -75,18 +79,22 @@ async def test_login(
 async def test_login_revokes_previous_sessions(
     client,
     test_session_factory:async_sessionmaker[AsyncSession],
-    login_user_data):
+    created_user_data:Callable[...,Awaitable[CretedUserData]]
+    ):
     """
     Sequential login test with same user
     Previous sessions have to revoked.
     Active access tokens associated with previous sessions have to be added to the blacklist.
     """
-    user_id = await login_user_data()
+    data = await created_user_data()
+
+    user_id = data["user_id"]
+    
     previous_access_jti: str = ""
 
     form_data = {
-        "email":"login-test@example.com",
-        "password":"P@ssw0rd!" 
+        "email":data["email"],
+        "password":data["password"] 
     }
     
     async def login_request():
@@ -170,7 +178,8 @@ async def test_login_revokes_previous_sessions(
 async def test_concurrent_login_same_user(
     client,
     test_session_factory:async_sessionmaker[AsyncSession],
-    login_user_data):
+    created_user_data:Callable[...,Awaitable[CretedUserData]]
+    ):
     """"
     3 concurrent login test with same user.
     previous sessions associated with user have to be revoked.
@@ -178,13 +187,16 @@ async def test_concurrent_login_same_user(
     Active access tokens associated with previous sessions have to be added to the blacklist.
     """
   
-    user_id = await login_user_data()
+    data = await created_user_data()
+    
+    user_id = data["user_id"]
+
     previous_access_jtis: list[str] = []
     
   
     form_data = {
-          "email":"login-test@example.com",
-          "password":"P@ssw0rd!" 
+        "email":data["email"],
+        "password":data["password"] 
       }
       
     async def login_request():
@@ -387,11 +399,12 @@ async def test_concurrent_login_with_different_users(
   
 async def test_login_rejects_account_deactivated_concurrently(
  test_session_factory: async_sessionmaker[AsyncSession],
- login_user_data,
+ created_user_data:Callable[...,Awaitable[CretedUserData]],
  client,
  monkeypatch,
 ):
-    user_id = await login_user_data()
+    data = await created_user_data()
+    user_id = data["user_id"]
 
     login_at_lock = asyncio.Event()
     continue_login = asyncio.Event()
@@ -410,8 +423,8 @@ async def test_login_rejects_account_deactivated_concurrently(
     )
 
     form_data = {
-        "email": "login-test@example.com",
-        "password": "P@ssw0rd!",
+        "email": data["email"],
+        "password": data["password"],
     }
 
     async def login_request():

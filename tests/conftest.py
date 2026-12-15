@@ -21,6 +21,12 @@ class LoggedInUserData(TypedDict):
     access_token: str
     refresh_token: str
 
+
+class CretedUserData(TypedDict):
+    user_id :UUID
+    email:str
+    password:str    
+
 # Load the project .env so the test suite can read TEST_DATABASE_URL.
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -73,14 +79,14 @@ async def client(test_session_factory):
 
 
 @pytest.fixture
-async def login_user_data(test_session_factory): 
+async def created_user_data(test_session_factory): 
     """
-    Giriş testleri için test kullanıcısı oluşturan ve
+    Kullanıcının ihtiyaç olduğu durumlar için test kullanıcısı oluşturan ve
     sonrasında silen fixture
     """
     created_user_ids = []
     
-    async def create_user(is_active=True, email_verified=True)->UUID:
+    async def create_user(is_active=True, email_verified=True)->CretedUserData:
        user_dict={
          "name": "TestUser",
          "surname": "TestUserSurname",
@@ -122,10 +128,16 @@ async def login_user_data(test_session_factory):
               .where(User_Credential.user_id == user_id)
           )
          
-          assert user_count == 1
-          assert credential_count == 1
-               
-       return user_id
+       assert user_count == 1
+       assert credential_count == 1
+
+       data : CretedUserData = {
+           "user_id":user_id,
+           "email":credential_dict["email"],
+           "password":"P@ssw0rd!"
+       }        
+
+       return data
     
 
     yield create_user
@@ -220,14 +232,18 @@ async def login_users_data(test_session_factory):
 @pytest.fixture
 async def logged_in_user_data(
     client,
-    login_user_data:Callable[...,Awaitable[UUID]],
+    created_user_data:Callable[...,Awaitable[CretedUserData]],
     test_session_factory):
-    
+    "Testlerde kullanıcının giriş yapması gerektiği durumlar için kullanılan fixture."
         
     async def login_request()->LoggedInUserData:
-        user_id = await login_user_data() 
+        result = await created_user_data() 
+
+        user_id = result["user_id"]
+        email = result["email"]
+        password = result["password"]
         
-        form_data = {"email":"login-test@example.com","password":"P@ssw0rd!"}
+        form_data = {"email":email,"password":password}
 
         response = await client.post("/api/auth/login",json=form_data)
 
