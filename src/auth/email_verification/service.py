@@ -2,15 +2,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import status,BackgroundTasks
 from fastapi.exceptions import HTTPException
 from src.core.decorators import handle_service_errors
-from secrets import token_urlsafe
-from hashlib import sha256
 from datetime import datetime,timezone,timedelta
 from src.core.config import settings
 from src.database.models.models import Email_Verification_Token
 from src.email.service import send_email
 from ..repository import get_credential_by_email
 from .repository import revoke_user_email_verification_tokens,get_active_email_verificaion_token,get_email_verification_token_row
-
+from src.core.security import create_random_token,hash_random
 
 
 
@@ -45,8 +43,8 @@ async def resend_email_verification_token(
         await revoke_user_email_verification_tokens(session,credential.user_id)
 
             
-        verification_token = token_urlsafe(32)
-        hashed_verification_token = sha256(verification_token.encode("utf-8")).hexdigest()
+        verification_token = create_random_token()
+        hashed_verification_token = hash_random(verification_token)
 
         session.add(
             Email_Verification_Token(
@@ -76,7 +74,7 @@ async def verify_user_email(
     ):
     now = datetime.now(timezone.utc)
 
-    hashed_token = sha256(token.encode("utf-8")).hexdigest()
+    hashed_token = hash_random(token)
     
     async with session.begin():
         token_row = await get_email_verification_token_row(hashed_token,session)

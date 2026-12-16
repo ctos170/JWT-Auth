@@ -7,6 +7,8 @@ from typing import Any
 from fastapi.exceptions import HTTPException
 from fastapi import status
 import asyncio
+from secrets import token_urlsafe
+from hashlib import sha256
 
 password_hash = PasswordHash.recommended()
 
@@ -19,8 +21,16 @@ async def verify_password_async(password:str,hashed_password:str):
     return await asyncio.to_thread(password_hash.verify,password,hashed_password)
 
 
-def create_random_token():
+def create_random_uuid():
     return str(uuid4())
+
+
+def create_random_token():
+    return token_urlsafe(32)
+
+
+def hash_random(value:str):
+    return sha256(value.encode("utf-8")).hexdigest()
 
 
 def create_access_token(sub:str,jti:str):

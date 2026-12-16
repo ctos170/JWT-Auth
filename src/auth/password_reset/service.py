@@ -1,12 +1,9 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import status,Request,BackgroundTasks
+from fastapi import status,BackgroundTasks
 from fastapi.exceptions import HTTPException
 from src.core.decorators import handle_service_errors
 from datetime import datetime,timezone,timedelta
 from src.core.config import settings
-from typing import Any
-from secrets import token_urlsafe
-from hashlib import sha256
 from pydantic import EmailStr
 from src.auth.repository import (
     revoke_sessions,
@@ -20,7 +17,7 @@ from .repository import revoke_user_reset_token,get_password_reset_token,get_act
 from src.database.models.models import Password_Reset_Token
 from src.email.service import send_email
 from .schemas import Reset_Password_Request
-from src.core.security import hash_password_async
+from src.core.security import hash_password_async,create_random_token,hash_random
 
 
 
@@ -53,8 +50,8 @@ async def password_reset_request(email:EmailStr,background_tasks:BackgroundTasks
        
        now = datetime.now(timezone.utc)
 
-       reset_token = token_urlsafe(32)
-       hashed_reset_token = sha256(reset_token.encode("utf-8")).hexdigest()
+       reset_token = create_random_token()
+       hashed_reset_token = hash_random(reset_token)
        
        session.add(
            Password_Reset_Token(
@@ -84,7 +81,7 @@ async def reset_user_password(form_data:Reset_Password_Request,session:AsyncSess
     new_password = form_data.password
     raw_token=form_data.token
    
-    token_hash = sha256(raw_token.encode("utf-8")).hexdigest()
+    token_hash = hash_random(raw_token)
 
     async with session.begin():
 

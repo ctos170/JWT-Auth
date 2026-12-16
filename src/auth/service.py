@@ -27,16 +27,16 @@ from src.core.security import (
     create_access_token,
     create_refresh_token,
     create_random_token,
+    hash_random,
+    create_random_uuid,
     )
 from datetime import datetime,timezone,timedelta
 from src.core.config import settings
 from typing import Any
 from .email_verification.repository import revoke_user_email_verification_tokens
-from secrets import token_urlsafe
-from hashlib import sha256
 from src.email.service import send_email
 from uuid import UUID
-from time import perf_counter
+
 
 
 @handle_service_errors
@@ -84,8 +84,8 @@ async def register_user(
 
        now = datetime.now(timezone.utc)
        
-       verification_token = token_urlsafe(32)
-       hashed_verification_token = sha256(verification_token.encode("utf-8")).hexdigest()
+       verification_token = create_random_token()
+       hashed_verification_token = hash_random(verification_token)
 
        session.add(
            Email_Verification_Token(
@@ -188,8 +188,8 @@ async def user_login(form_data:Login_Request,req:Request,session:AsyncSession):
                 await add_blacklist(session,blacklist_dict)
 
         # * Yeni oturum ve tokenlar; transaction sonunda birlikte kaydedilir.
-        refresh_jti = create_random_token()
-        access_jti = create_random_token()
+        refresh_jti = create_random_uuid()
+        access_jti = create_random_uuid()
         access_token = create_access_token(str(user_id),access_jti)
         refresh_token = create_refresh_token(str(user_id),refresh_jti)
 
@@ -317,8 +317,8 @@ async def refresh_tokens(session:AsyncSession,jti:str,user_id:UUID):
        session_detected = True 
        session_refresh_token_detected = True
 
-       refresh_jti = create_random_token()
-       access_jti = create_random_token()
+       refresh_jti = create_random_uuid()
+       access_jti = create_random_uuid()
        access_token = create_access_token(str(user_id),access_jti)
        refresh_token = create_refresh_token(str(user_id),refresh_jti)
 
