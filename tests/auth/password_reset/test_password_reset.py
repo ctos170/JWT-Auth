@@ -1,0 +1,294 @@
+import asyncio
+import pytest
+from sqlalchemy import delete, func, select,update
+from src.database.models.models import Password_Reset_Token,Token_Blacklist,Session,Session_Token_Jtis
+from collections.abc import Awaitable, Callable
+from conftest import CretedUserData,CreatedPasswordResetData
+from datetime import datetime,timezone,timedelta
+
+
+pytestmark = pytest.mark.anyio
+
+async def test_successfull_password_reset_request(
+    client,
+    test_session_factory,
+    created_user_data:Callable[...,Awaitable[CretedUserData]]
+): 
+    """
+     Başarılı şifre sıfırlama talebi gönderme testi.
+     İlk talep olduğu için iptal edilecek token olmayacak.
+    """
+    data = await created_user_data()
+
+    user_id = data['user_id'] 
+    email = data["email"]
+
+    url = "/api/auth/forgot-password"
+
+    first_response = await client.post(
+        url,
+        json={"email":email}
+    )
+
+    async with test_session_factory() as session:
+        reset_token_count_after_first_response = await session.scalar(
+           select(func.count())
+           .select_from(Password_Reset_Token)
+           .where(
+               Password_Reset_Token.user_id == user_id
+            ) 
+        )
+        
+        revoke_token_count_after_first_response = await session.scalar(
+            select(func.count())
+            .select_from(Password_Reset_Token)
+            .where(
+                Password_Reset_Token.user_id == user_id,
+                Password_Reset_Token.revoked_at.is_not(None)
+            )
+        )
+        
+    print(first_response.json())  
+    
+    assert first_response.status_code == 200
+    assert reset_token_count_after_first_response == 1
+    assert revoke_token_count_after_first_response == 0
+
+    now = datetime.now(timezone.utc)
+    
+    fifteen_minutes_before = now - timedelta(minutes=15)
+    
+    async with test_session_factory.begin() as session:
+        await session.execute(
+            update(Password_Reset_Token)
+            .where(Password_Reset_Token.user_id == user_id)
+            .values(created_at=fifteen_minutes_before)
+        )
+
+    second_response = await client.post(
+        url,
+        json={"email":email}
+    )
+    
+    async with test_session_factory() as session:
+
+        reset_token_count_after_second_response = await session.scalar(
+           select(func.count())
+           .select_from(Password_Reset_Token)
+           .where(
+               Password_Reset_Token.user_id == user_id
+            ) 
+        )
+        
+        revoke_token_count_after_second_response = await session.scalar(
+            select(func.count())
+            .select_from(Password_Reset_Token)
+            .where(
+                Password_Reset_Token.user_id == user_id,
+                Password_Reset_Token.revoked_at.is_not(None)
+            )
+        )
+
+        active_token_count_after_second_response = await session.scalar(
+            select(func.count())
+            .select_from(Password_Reset_Token)
+            .where(
+                Password_Reset_Token.user_id == user_id,
+                Password_Reset_Token.revoked_at.is_(None)
+            )
+        )
+
+    assert second_response.status_code == 200
+    assert reset_token_count_after_second_response == 2
+    assert revoke_token_count_after_second_response == 1
+    assert active_token_count_after_second_response == 1
+
+    async with test_session_factory.begin() as session:
+        await session.execute(
+            update(Password_Reset_Token)
+            .where(Password_Reset_Token.user_id == user_id)
+            .values(created_at=fifteen_minutes_before)
+        )
+
+    third_response = await client.post(
+        url,
+        json={"email":email}
+    )
+
+    async with test_session_factory() as session:
+    
+        reset_token_count_after_third_response = await session.scalar(
+           select(func.count())
+           .select_from(Password_Reset_Token)
+           .where(
+               Password_Reset_Token.user_id == user_id
+            ) 
+        )
+        
+        revoke_token_count_after_third_response = await session.scalar(
+            select(func.count())
+            .select_from(Password_Reset_Token)
+            .where(
+                Password_Reset_Token.user_id == user_id,
+                Password_Reset_Token.revoked_at.is_not(None)
+            )
+        )
+
+        active_token_count_after_third_response = await session.scalar(
+            select(func.count())
+            .select_from(Password_Reset_Token)
+            .where(
+                Password_Reset_Token.user_id == user_id,
+                Password_Reset_Token.revoked_at.is_(None)
+            )
+        )
+
+    assert third_response.status_code == 200
+    assert reset_token_count_after_third_response == 3
+    assert revoke_token_count_after_third_response == 2
+    assert active_token_count_after_third_response == 1
+
+
+async def test_successfull_password_reset(
+    client,
+    test_session_factory,
+    created_password_reset_data:Callable[...,Awaitable[CreatedPasswordResetData]],    
+): 
+    """
+     Başarılı şifre sıfırlama isteği.
+     Öncesinde bir oturum oluşturup şifre sıfırlama başarılı olduğunda revoke edilecek.
+    """
+    data = await created_password_reset_data()
+
+    user_id = data["user_id"]
+    reset_token = data["reset_token"]
+
+    session_access_jti = ""
+
+    try:
+        
+        # * Giriş isteği.
+        login_url = "/api/auth/login"
+        email = "login-test@example.com"
+        login_response = await client.post(
+            login_url ,
+            json={
+                "email":email,
+                "password":"P@ssw0rd!"
+            }
+        )
+
+        async with test_session_factory() as session:
+            active_session_count_before_reset_req = await session.scalar(
+                select(func.count())
+                .select_from(Session)
+                .where(
+                    Session.user_id == user_id,
+                    Session.is_revoked.is_(False)
+                )
+            )
+
+            session_id = await session.scalar(
+                select(Session.id)
+                .where(Session.user_id == user_id)
+            ) 
+
+            total_jti_count = await session.scalar(
+                select(func.count())
+                .select_from(Session_Token_Jtis)
+                .where(Session_Token_Jtis.session_id == session_id)
+            )
+
+        print(login_response.json())   
+        assert login_response.status_code == 200
+        assert active_session_count_before_reset_req == 1
+        assert total_jti_count == 2
+
+        new_password = "nEwP@ssw0rd!"
+        password_reset_response = await client.post(
+            "/api/auth/reset-password",
+            json={"password":new_password,"token":reset_token}
+        )
+
+        async with test_session_factory() as session:
+            used_token_count = await session.scalar(
+                select(func.count())
+                .select_from(Password_Reset_Token)
+                .where(
+                    Password_Reset_Token.user_id == user_id,
+                    Password_Reset_Token.used_at.is_not(None)
+                )
+            )
+
+            active_session_count_after_reset_req = await session.scalar(
+                select(func.count())
+                .select_from(Session)
+                .where(
+                    Session.user_id == user_id,
+                    Session.is_revoked.is_(False)
+                )
+            )
+
+            access_jti = await session.scalar(
+                select(Session_Token_Jtis.jti)
+                .where(
+                    Session_Token_Jtis.session_id == session_id,
+                    Session_Token_Jtis.token_type == "access"
+                )
+            )
+            
+            session_access_jti = access_jti 
+            
+            blacklisted_count = await session.scalar(
+                select(func.count())
+                .select_from(Token_Blacklist)
+                .where(Token_Blacklist.jti == access_jti)
+            )  
+
+        print(password_reset_response.json())
+        assert password_reset_response.status_code == 200
+        assert used_token_count == 1
+        assert active_session_count_after_reset_req == 0
+        assert blacklisted_count == 1
+
+
+        login_after_reset_req = await client.post(
+           login_url,
+           json={
+               "email":email,
+               "password":new_password
+           }
+        )
+
+        async with test_session_factory() as session:
+            total_session_count= await session.scalar(
+              select(func.count())
+              .select_from(Session)
+              .where(Session.user_id == user_id)
+            )   
+
+            result = await session.scalars(
+                select(Session.id)
+                .where(Session.user_id == user_id)
+            )
+            session_ids = result.all()
+
+            total_jti_after_reset_req = await session.scalar(
+                select(func.count())
+                .select_from(Session_Token_Jtis)
+                .where(
+                    Session_Token_Jtis.session_id.in_(session_ids)
+                )
+            ) 
+
+        assert login_after_reset_req.status_code == 200
+        assert total_session_count == 2
+        assert total_jti_after_reset_req == 4
+        print(login_after_reset_req.json())
+        
+    finally:
+         async with test_session_factory.begin() as session:
+            await session.execute(
+                delete(Token_Blacklist)
+                .where(Token_Blacklist.jti == session_access_jti)
+         )
