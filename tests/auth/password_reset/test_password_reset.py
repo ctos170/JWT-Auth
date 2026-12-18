@@ -1,7 +1,7 @@
 import asyncio
 import pytest
 from sqlalchemy import delete, func, select,update
-from src.database.models.models import Password_Reset_Token,Token_Blacklist,Session,Session_Token_Jtis
+from src.database.models.models import Password_Reset_Token,Token_Blacklist,Session,Session_Token_Jtis,User_Credential
 from collections.abc import Awaitable, Callable
 from conftest import CretedUserData,CreatedPasswordResetData
 from datetime import datetime,timezone,timedelta
@@ -292,3 +292,49 @@ async def test_successfull_password_reset(
                 delete(Token_Blacklist)
                 .where(Token_Blacklist.jti == session_access_jti)
          )
+
+
+async def test_password_reset_request_with_nonexistent_user(
+    client,
+    test_session_factory
+    ):
+    """
+     Şifre sıfırlama epostası gönderilirken olmayan kullanıcı testi.
+     Dönen cevap kullanıcının varlığını açığa çıkarmamalı.
+    """
+    email = "random-email@gmail.com"
+    response = await client.post(
+        "/api/auth/forgot-password",
+        json={"email":email}
+    )
+
+    async with test_session_factory() as session:
+        reset_token_count = await session.scalar(
+            select(func.count())
+            .select_from(Password_Reset_Token)
+        )
+ 
+        revoke_token_count = await session.scalar(
+           select(func.count())
+           .select_from(Password_Reset_Token)
+           .where(Password_Reset_Token.revoked_at.is_not(None))
+        )
+        
+        user_count = await session.scalar(
+            select(func.count())
+            .select_from(User_Credential)
+            .where(User_Credential.email==email)
+        )
+
+    assert response.status_code == 200
+    assert revoke_token_count == 0
+    assert reset_token_count == 0
+    assert user_count == 0  
+    print(response.json())  
+        
+
+
+
+            
+
+
