@@ -5,7 +5,7 @@ from src.database.models.models import Password_Reset_Token,Token_Blacklist,Sess
 from collections.abc import Awaitable, Callable
 from conftest import CretedUserData,CreatedPasswordResetData
 from datetime import datetime,timezone,timedelta
-
+from src.core.security import create_random_token,hash_random
 
 pytestmark = pytest.mark.anyio
 
@@ -333,8 +333,109 @@ async def test_password_reset_request_with_nonexistent_user(
     print(response.json())  
         
 
+@pytest.mark.parametrize(
+    "token_state",
+    ["random","used","revoked","expired"])
+async def test_password_reset_request_with_invalid_token_states(
+    client,
+    test_session_factory,
+    created_password_reset_data:Callable[...,Awaitable[CreatedPasswordResetData]],
+    token_state   
+):
+    """Geçersiz reset tokenlarının şifreyi ve mevcut oturumu değiştirmediğini doğrular."""
+    data = await created_password_reset_data()
 
+    user_id = data["user_id"]
+    reset_token = data["reset_token"]
 
+    login_response = await client.post(
+        "/api/auth/login",
+        json={
+            "email":"login-test@example.com",
+            "password":"P@ssw0rd!"
+        }
+    )
+
+    async with test_session_factory() as session:
+        session_count = await session.scalar(
+            select(func.count())
+            .select_from(Session)
+            .where(Session.user_id == user_id)
+        )
+
+        session_id = await session.scalar(
+            select(Session.id)
+            .where(Session.user_id == user_id)
+        )
+
+        jti_count = await session.scalar(
+            select(func.count())
+            .select_from(Session_Token_Jtis)
+            .where(Session_Token_Jtis.session_id == session_id)
+        )
+  
+    assert login_response.status_code == 200
+    assert session_count == 1
+    assert jti_count == 2
+
+    if token_state == "random":
+        token = create_random_token()
+    else:
+        token = reset_token    
+
+        values = {
+            "used_at": None,
+            "revoked_at": None,
+        }
+        
+        if token_state == "used":
+            values["used_at"] = datetime.now(timezone.utc) # type: ignore
+        elif token_state == "revoked":
+            values["revoked_at"] = datetime.now(timezone.utc) # type: ignore
+        elif token_state == "expired":
+            values["expires_at"] = datetime.now(timezone.utc) - timedelta(minutes=16)  # type: ignore
+
+        
+        async with test_session_factory.begin() as session:   
+            await session.execute(
+                update(Password_Reset_Token)
+                .where(Password_Reset_Token.user_id == user_id)
+                .values(**values)
+            )
+
+    response = await client.post(
+        "/api/auth/reset-password",
+        json={"password": "nEwP@ssw0rd!", "token": token},
+    )
+
+    async with test_session_factory() as session:
+        active_session_count = await session.scalar(
+            select(func.count())
+            .select_from(Session)
+            .where(
+                Session.user_id == user_id,
+                Session.is_revoked.is_(False)
+            )
+        )
+      
+        session_access_jti = await session.scalar(
+           select(Session_Token_Jtis.jti)
+           .where(
+               Session_Token_Jtis.session_id == session_id,
+               Session_Token_Jtis.token_type == "access" 
+               )
+        )
+
+        blacklist_count = await session.scalar(
+            select(func.count())
+            .select_from(Token_Blacklist)
+            .where(Token_Blacklist.jti == session_access_jti)
+        ) 
+
+    print(response.json())
+    assert response.status_code == 400
+    assert active_session_count == 1
+    assert blacklist_count == 0
             
 
 
