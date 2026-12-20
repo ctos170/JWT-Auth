@@ -478,4 +478,53 @@ async def test_concurrent_password_reset_request(
     assert [response.status_code for response  in responses] == [200,200,200] # type:ignore
     assert total_reset_token_count == 1
     assert active_reset_token_count == 1
+
+
+
+
+async def test_concurrent_password_reset(
+  client,
+  test_session_factory,
+  created_password_reset_data:Callable[...,Awaitable[CreatedPasswordResetData]],
+):
+    data = await created_password_reset_data()
+
+    user_id = data["user_id"]
+    reset_token = data["reset_token"]
+
+    async def password_reset_request():
+        return await client.post(
+            "/api/auth/reset-password",
+            json={"token":reset_token,"password":"nEwP@ssw0rd!"})
+    
+    responses = await asyncio.gather(
+        password_reset_request(),
+        password_reset_request(),
+        password_reset_request(),
+        return_exceptions=True
+    )
+
+    async with test_session_factory() as session:
+        used_token_count = await session.scalar(
+            select(func.count())
+            .select_from(Password_Reset_Token)
+            .where(
+                Password_Reset_Token.user_id == user_id,
+                Password_Reset_Token.used_at.is_not(None)
+            )
+        )
+
+    assert [response.status_code for response in responses] == [200,400,400] # type:ignore
+    assert used_token_count == 1
+
+
+
+
+
+
+
+
+
+
+
     
