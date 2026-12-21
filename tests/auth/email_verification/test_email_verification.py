@@ -1,0 +1,155 @@
+﻿import pytest
+import asyncio
+from sqlalchemy import delete, func, select,update
+from src.database.models.models import Email_Verification_Token,Session,Session_Token_Jtis
+from collections.abc import Awaitable, Callable
+from conftest import CretedUserData
+from datetime import datetime,timezone,timedelta
+
+
+pytestmark = pytest.mark.anyio
+
+
+async def test_successful_email_verification_request(
+    client,
+    test_session_factory,
+    created_user_data:Callable[...,Awaitable[CretedUserData]]
+):
+
+    """
+     Başarılı eposta doğrulama bağlantısı gönderme ve
+     önceki geçerli tokenlerın iptali testi.
+    """
+
+    data = await created_user_data(email_verified=False)
+
+    user_id = data["user_id"]
+    email = data["email"]
+
+    url = "/api/auth/email-verification/resend"
+    
+    first_response = await client.post(
+            url,
+            json={"email":email}
+        )
+    
+    async with test_session_factory() as session:
+        reset_token_count_after_first_response = await session.scalar(
+           select(func.count())
+           .select_from(Email_Verification_Token)
+           .where(
+               Email_Verification_Token.user_id == user_id
+            ) 
+        )
+        
+        revoke_token_count_after_first_response = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(
+                Email_Verification_Token.user_id == user_id,
+                Email_Verification_Token.revoked_at.is_not(None)
+            )
+        )
+            
+    print(first_response.json())  
+        
+    assert first_response.status_code == 200
+    assert reset_token_count_after_first_response == 1
+    assert revoke_token_count_after_first_response == 0
+
+    now = datetime.now(timezone.utc)
+    
+    fifteen_minutes_before = now - timedelta(minutes=15)
+        
+    async with test_session_factory.begin() as session:
+        await session.execute(
+            update(Email_Verification_Token)
+            .where(Email_Verification_Token.user_id == user_id)
+            .values(created_at=fifteen_minutes_before)
+        )
+    
+    second_response = await client.post(
+        url,
+        json={"email":email}
+    )
+        
+    async with test_session_factory() as session:
+    
+        reset_token_count_after_second_response = await session.scalar(
+           select(func.count())
+           .select_from(Email_Verification_Token)
+           .where(
+               Email_Verification_Token.user_id == user_id
+            ) 
+        )
+        
+        revoke_token_count_after_second_response = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(
+                Email_Verification_Token.user_id == user_id,
+                Email_Verification_Token.revoked_at.is_not(None)
+            )
+        )
+
+        active_token_count_after_second_response = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(
+                Email_Verification_Token.user_id == user_id,
+                Email_Verification_Token.revoked_at.is_(None)
+            )
+        )
+    
+    assert second_response.status_code == 200
+    assert reset_token_count_after_second_response == 2
+    assert revoke_token_count_after_second_response == 1
+    assert active_token_count_after_second_response == 1
+
+    async with test_session_factory.begin() as session:
+        await session.execute(
+            update(Email_Verification_Token)
+            .where(Email_Verification_Token.user_id == user_id)
+            .values(created_at=fifteen_minutes_before)
+            )
+    
+    third_response = await client.post(
+        url,
+        json={"email":email}
+        )
+    
+    async with test_session_factory() as session:
+        
+        reset_token_count_after_third_response = await session.scalar(
+           select(func.count())
+           .select_from(Email_Verification_Token)
+           .where(
+               Email_Verification_Token.user_id == user_id
+            ) 
+        )
+        
+        revoke_token_count_after_third_response = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(
+                Email_Verification_Token.user_id == user_id,
+                Email_Verification_Token.revoked_at.is_not(None)
+            )
+        )
+
+        active_token_count_after_third_response = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(
+                Email_Verification_Token.user_id == user_id,
+                Email_Verification_Token.revoked_at.is_(None)
+            )
+        )
+    
+    assert third_response.status_code == 200
+    assert reset_token_count_after_third_response == 3
+    assert revoke_token_count_after_third_response == 2
+    assert active_token_count_after_third_response == 1
+    
+
+    
