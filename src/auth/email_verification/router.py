@@ -22,11 +22,11 @@ async def resend(
 
 
 
-@router.get("/verify",status_code=status.HTTP_200_OK,summary="Eposta adresi doğrulama")
+@router.post("/verify",status_code=status.HTTP_200_OK,summary="Eposta adresi doğrulama")
 @limiter.limit("5/minute")
 async def verify(
     request:Request,
-    token_data:Email_Verification_Request=Query(),
+    token_data:Email_Verification_Request,
     session:AsyncSession=Depends(get_db)
     ):
 

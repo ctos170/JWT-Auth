@@ -1,11 +1,11 @@
 ﻿import pytest
 import asyncio
 from sqlalchemy import delete, func, select,update
-from src.database.models.models import Email_Verification_Token,Session,Session_Token_Jtis
+from src.database.models.models import Email_Verification_Token,User,Session,Session_Token_Jtis
 from collections.abc import Awaitable, Callable
 from conftest import CretedUserData
 from datetime import datetime,timezone,timedelta
-
+from conftest import CreatedEmailVerificationData
 
 pytestmark = pytest.mark.anyio
 
@@ -152,4 +152,49 @@ async def test_successful_email_verification_request(
     assert active_token_count_after_third_response == 1
     
 
+async def test_successfull_email_verification(
+  client,
+  test_session_factory,
+  created_email_verification_data:Callable[...,Awaitable[CreatedEmailVerificationData]]      
+):  
+    """
+     Başarılı eposta doğrulama işlemi.
+     Eposta doğrulama sonrası giriş başarılı olmalı.
+    """
+
+    data = await created_email_verification_data()
     
+    user_id = data["user_id"]
+    token= data["verification_token"] 
+
+    async with test_session_factory() as session:
+        email_verification_state_before_req = await session.scalar(
+            select(User.email_verified)
+            .where(User.id == user_id)
+        )
+
+    assert email_verification_state_before_req is False
+
+    verification_response = await client.post(
+        "/api/auth/email-verification/verify",
+        json={"token":token}
+    )
+    
+    async with test_session_factory() as session:
+        email_verification_state_after_req = await session.scalar(
+            select(User.email_verified)
+            .where(User.id == user_id)
+            )
+
+        used_token_count = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(Email_Verification_Token.used_at.is_not(None))
+        )
+
+    print(verification_response.json()) 
+    assert verification_response.status_code == 200        
+    assert email_verification_state_after_req is True  
+    assert used_token_count == 1
+
+

@@ -8,7 +8,7 @@ from src.database.db import get_db
 from src.main import app
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, func, select
-from src.database.models.models import  User_Credential,User,Session,Session_Token_Jtis,Password_Reset_Token
+from src.database.models.models import  User_Credential,User,Session,Session_Token_Jtis,Password_Reset_Token,Email_Verification_Token
 from src.core.security import hash_password_async,create_random_token,hash_random
 from collections.abc import AsyncGenerator,Awaitable,Callable
 from uuid import UUID
@@ -31,6 +31,11 @@ class CretedUserData(TypedDict):
 class CreatedPasswordResetData(TypedDict):
     user_id : UUID
     reset_token: str
+
+
+class CreatedEmailVerificationData(TypedDict):
+    user_id:UUID
+    verification_token:str    
 
 
 # Load the project .env so the test suite can read TEST_DATABASE_URL.
@@ -297,8 +302,8 @@ async def created_password_reset_data(
     Şifre sıfırlama talep endpointini çağırmadan, token gerektiren testler için
     bir kullanıcı hazırlar. Döndürülen yardımcı fonksiyon her çağrıldığında
     ham reset tokenı üretir, veritabanına yalnızca hash'ini kaydeder ve ham
-    tokenı teste döndürür. Test sonunda bu kullanıcıya ait reset token kayıtları
-    temizlenir.
+    tokenı teste döndürür. Test sonunda kullanıcı silinir; veritabanındaki
+    ON DELETE CASCADE ilişkisi kullanıcıya ait reset tokenlarını da temizler.
     """
     result = await created_user_data()
     user_id = result["user_id"]
@@ -324,11 +329,34 @@ async def created_password_reset_data(
        }
        return data
 
-    yield create_data   
-
-    async with test_session_factory.begin() as session:
-        await session.execute(
-            delete(Password_Reset_Token)
-            .where(Password_Reset_Token.user_id == user_id)
-        )
+    return create_data   
      
+
+@pytest.fixture 
+async def created_email_verification_data(
+    test_session_factory,
+    created_user_data:Callable[...,Awaitable[CretedUserData]],
+):
+    result = await created_user_data(email_verified=False)
+    user_id = result["user_id"]
+
+    async def create_data()->CreatedEmailVerificationData:
+        email_verification_token = create_random_token()
+        hashed_verification_token = hash_random(email_verification_token)
+        now = datetime.now(timezone.utc)
+
+        async with test_session_factory.begin() as session:
+            session.add(
+                Email_Verification_Token(
+                    user_id=user_id,
+                    verification_token_hash=hashed_verification_token,
+                    expires_at=now + timedelta(minutes=15)
+                )
+            )
+
+        return {
+            "user_id":user_id,
+            "verification_token":email_verification_token
+        }
+
+    return create_data 
