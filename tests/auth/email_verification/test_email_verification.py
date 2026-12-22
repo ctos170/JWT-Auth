@@ -34,7 +34,7 @@ async def test_successful_email_verification_request(
         )
     
     async with test_session_factory() as session:
-        reset_token_count_after_first_response = await session.scalar(
+        verification_token_count_after_first_response = await session.scalar(
            select(func.count())
            .select_from(Email_Verification_Token)
            .where(
@@ -54,7 +54,7 @@ async def test_successful_email_verification_request(
     print(first_response.json())  
         
     assert first_response.status_code == 200
-    assert reset_token_count_after_first_response == 1
+    assert verification_token_count_after_first_response == 1
     assert revoke_token_count_after_first_response == 0
 
     now = datetime.now(timezone.utc)
@@ -75,7 +75,7 @@ async def test_successful_email_verification_request(
         
     async with test_session_factory() as session:
     
-        reset_token_count_after_second_response = await session.scalar(
+        verification_token_count_after_second_response = await session.scalar(
            select(func.count())
            .select_from(Email_Verification_Token)
            .where(
@@ -102,7 +102,7 @@ async def test_successful_email_verification_request(
         )
     
     assert second_response.status_code == 200
-    assert reset_token_count_after_second_response == 2
+    assert verification_token_count_after_second_response == 2
     assert revoke_token_count_after_second_response == 1
     assert active_token_count_after_second_response == 1
 
@@ -120,7 +120,7 @@ async def test_successful_email_verification_request(
     
     async with test_session_factory() as session:
         
-        reset_token_count_after_third_response = await session.scalar(
+        verification_token_count_after_third_response = await session.scalar(
            select(func.count())
            .select_from(Email_Verification_Token)
            .where(
@@ -147,7 +147,7 @@ async def test_successful_email_verification_request(
         )
     
     assert third_response.status_code == 200
-    assert reset_token_count_after_third_response == 3
+    assert verification_token_count_after_third_response == 3
     assert revoke_token_count_after_third_response == 2
     assert active_token_count_after_third_response == 1
     
@@ -198,3 +198,30 @@ async def test_successfull_email_verification(
     assert used_token_count == 1
 
 
+async def test_resend_verification_email_for_verified_user(
+    client,
+    test_session_factory,
+    created_user_data:Callable[...,Awaitable[CretedUserData]]
+):  
+    """
+     Epostası zaten doğrulanmış kullanıcıya bağlantı gönderme testi.
+    """
+    data = await created_user_data()
+
+    user_id = data["user_id"]
+    email = data["email"]
+
+    response = await client.post(
+        "/api/auth/email-verification/resend",
+        json={"email":email}
+    )
+
+    async with test_session_factory() as session:
+        verification_token_count = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(Email_Verification_Token.user_id == user_id)
+        )
+    
+    assert response.status_code == 200
+    assert verification_token_count == 0
