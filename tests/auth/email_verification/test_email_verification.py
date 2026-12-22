@@ -1,7 +1,7 @@
 ﻿import pytest
 import asyncio
 from sqlalchemy import delete, func, select,update
-from src.database.models.models import Email_Verification_Token,User,Session,Session_Token_Jtis
+from src.database.models.models import Email_Verification_Token,User
 from collections.abc import Awaitable, Callable
 from conftest import CretedUserData
 from datetime import datetime,timezone,timedelta
@@ -225,3 +225,54 @@ async def test_resend_verification_email_for_verified_user(
     
     assert response.status_code == 200
     assert verification_token_count == 0
+
+
+async def test_verify_email_for_already_verified_user(
+  client,
+  test_session_factory,
+  created_email_verification_data:Callable[...,Awaitable[CreatedEmailVerificationData]]         
+):  
+    """
+     Eposta doğrulamada zaten epostası doğrulanmış kullanıcıyı doğrulamaya çalışmak.
+    """
+    data = await created_email_verification_data()
+
+    user_id = data["user_id"]
+    verification_token = data["verification_token"]
+
+    async with test_session_factory.begin() as session:
+        await session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(email_verified=True)
+        )
+
+        email_state_before_req = await session.scalar(
+            select(User.email_verified)
+            .where(User.id == user_id)
+        )
+
+    assert email_state_before_req is True
+
+    response = await client.post(
+        "/api/auth/email-verification/verify",
+        json={"token":verification_token}
+    )
+
+    async with test_session_factory() as session:
+        used_token_count = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(
+                Email_Verification_Token.user_id == user_id,
+                Email_Verification_Token.used_at.is_not(None)
+            )
+        )
+
+    print(response.json())
+    assert response.status_code == 200 
+    assert used_token_count == 0   
+
+
+
+
