@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from conftest import CretedUserData
 from datetime import datetime,timezone,timedelta
 from conftest import CreatedEmailVerificationData
+from src.core.security import create_random_token
 
 pytestmark = pytest.mark.anyio
 
@@ -300,10 +301,64 @@ async def test_resend_email_verification_with_nonexistent_user(
     assert response.status_code == 200
     assert user_count == 0
     assert token_count == 0
-        
 
 
+@pytest.mark.parametrize(
+    "token_state",
+    ["random","used","revoked","expired"])
+async def test_verify_email_with_invalid_token_states(
+  client,
+  test_session_factory,
+  created_email_verification_data:Callable[...,Awaitable[CreatedEmailVerificationData]],  
+  token_state  
+):
+    data = await created_email_verification_data()
+    user_id = data["user_id"]
+    verification_token = data["verification_token"]
 
+    async with test_session_factory() as session:
+        email_state_before_req = await session.scalar(
+            select(User.email_verified)
+            .where(User.id == user_id)
+        )
+
+    if token_state == "random":
+        token = create_random_token()
+    else:
+        token = verification_token    
     
+        values = {
+            "used_at": None,
+            "revoked_at": None,
+        }
+            
+        if token_state == "used":
+            values["used_at"] = datetime.now(timezone.utc) # type: ignore
+        elif token_state == "revoked":
+            values["revoked_at"] = datetime.now(timezone.utc) # type: ignore
+        elif token_state == "expired":
+            values["expires_at"] = datetime.now(timezone.utc) - timedelta(minutes=16)  # type: ignore
+      
+        async with test_session_factory.begin() as session:
+            await session.execute(
+                update(Email_Verification_Token)
+                .where(Email_Verification_Token.user_id == user_id)
+                .values(**values)
+            )
 
+    response = await client.post(
+        "/api/auth/email-verification/verify",
+        json={"token":token}
+    )
+
+    async with test_session_factory() as session:
+        email_state_after_req = await session.scalar(
+            select(User.email_verified)
+            .where(User.id == user_id)
+        ) 
+
+
+    print(response.json())
+    assert response.status_code == 400
+    assert email_state_before_req == email_state_after_req # * False == False 
 
