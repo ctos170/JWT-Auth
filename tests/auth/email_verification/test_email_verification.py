@@ -1,7 +1,7 @@
 ﻿import pytest
 import asyncio
 from sqlalchemy import delete, func, select,update
-from src.database.models.models import Email_Verification_Token,User
+from src.database.models.models import Email_Verification_Token,User,User_Credential
 from collections.abc import Awaitable, Callable
 from conftest import CretedUserData
 from datetime import datetime,timezone,timedelta
@@ -274,5 +274,36 @@ async def test_verify_email_for_already_verified_user(
     assert used_token_count == 0   
 
 
+async def test_resend_email_verification_with_nonexistent_user(
+  client,
+  test_session_factory      
+):
+    email = "random-email@gmail.com"
+    response = await client.post(
+        "/api/auth/email-verification/resend",
+        json={"email":email}
+    )
+
+    async with test_session_factory() as session:
+        user_count = await session.scalar(
+            select(func.count())
+            .select_from(User_Credential)
+            .where(User_Credential.email == email)
+        )
+
+        token_count = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+        )
+
+    print(response.json())  
+    assert response.status_code == 200
+    assert user_count == 0
+    assert token_count == 0
+        
+
+
+
+    
 
 
