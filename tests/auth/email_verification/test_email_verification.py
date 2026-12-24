@@ -402,3 +402,68 @@ async def test_concurrent_resend_email_verification(
     assert [response.status_code  for response in responses] == [200,200,200] # type:ignore
     assert verification_token_count == 1
     assert revoke_token_count == 0
+
+
+
+async def test_concurrent_email_verification(
+  client,
+  test_session_factory,
+  created_email_verification_data:Callable[...,Awaitable[CreatedEmailVerificationData]],  
+):
+    data = await created_email_verification_data()
+    user_id = data["user_id"]
+    verification_token = data["verification_token"]
+
+    async def verification_request():
+        return await client.post(
+            "/api/auth/email-verification/verify",
+            json={"token":verification_token}
+        )
+
+
+    responses = await asyncio.gather(
+        verification_request(),
+        verification_request(),
+        verification_request(),
+        return_exceptions=True 
+    )
+    
+    async with test_session_factory() as session:
+        email_state = await session.scalar(
+            select(User.email_verified)
+            .where(User.id == user_id)
+        ) 
+
+        used_verification_token_count = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(
+                Email_Verification_Token.user_id == user_id,
+                Email_Verification_Token.used_at.is_not(None)
+            )
+        )
+
+    for response in responses:
+        if not isinstance(response,BaseException):
+            print(response.json())
+
+    success_count = sum(
+        1 for response in responses
+        if response.status_code == 200  # type: ignore
+    )
+
+    bad_request_count = sum(
+        1 for response in responses
+        if response.status_code == 400 # type: ignore
+    )
+
+    assert success_count == 1
+    assert bad_request_count == 2
+    assert email_state is True
+    assert used_verification_token_count == 1
+
+
+
+
+
+
