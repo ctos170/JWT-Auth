@@ -362,3 +362,43 @@ async def test_verify_email_with_invalid_token_states(
     assert response.status_code == 400
     assert email_state_before_req == email_state_after_req # * False == False 
 
+
+async def test_concurrent_resend_email_verification(
+    client,
+    test_session_factory,
+    created_user_data:Callable[...,Awaitable[CretedUserData]]
+):
+    data = await created_user_data(email_verified=False)
+
+    user_id = data["user_id"]
+    email = data["email"]
+
+    async def resend_request():
+        return await client.post("/api/auth/email-verification/resend",json={"email":email})
+
+    responses = await asyncio.gather(
+        resend_request(),
+        resend_request(),
+        resend_request(),
+        return_exceptions=True 
+    )
+
+    async with test_session_factory() as session:
+        verification_token_count = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(Email_Verification_Token.user_id == user_id)
+        )
+
+        revoke_token_count = await session.scalar(
+            select(func.count())
+            .select_from(Email_Verification_Token)
+            .where(
+                Email_Verification_Token.user_id == user_id,
+                Email_Verification_Token.revoked_at.is_not(None)
+            )
+        )
+
+    assert [response.status_code  for response in responses] == [200,200,200] # type:ignore
+    assert verification_token_count == 1
+    assert revoke_token_count == 0
